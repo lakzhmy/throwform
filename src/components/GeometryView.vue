@@ -55,7 +55,13 @@ let computeId = 0          // so a slow, older result never lands on top of a ne
 // when emitting positions to Grasshopper.
 const POINT_VISUAL_OFFSET = 3
 
-const pointGeometry = new THREE.SphereGeometry(0.5, 16, 16)
+// Phones and tablets: bigger points, and a camera that only tilts up and down
+const isTouch = window.matchMedia('(pointer: coarse)').matches
+const TOUCH_REACH = 44        // px: a finger this close to a point grabs it
+const TOUCH_VIEW_WIDTH = 28   // inches that fit across the screen
+const TOUCH_VIEW_CENTER = 2   // inches to the right of the pot's middle, towards the points
+
+const pointGeometry = new THREE.SphereGeometry(isTouch ? 0.65 : 0.5, 16, 16)
 
 const defaultPointMaterial = new THREE.MeshStandardMaterial({
   color: 0xFFFBF0,
@@ -124,7 +130,17 @@ function init() {
   controls.dampingFactor = 0.08
 
   // Inside a frame on another page, let the wheel scroll that page instead of zooming
-  controls.enableZoom = window.self === window.top
+  controls.enableZoom = window.self === window.top && !isTouch
+
+  if (isTouch) {
+    // The pot looks the same all the way around, so tilting is enough.
+    // The points then always face the finger that drags them.
+    controls.enablePan = false
+    controls.minAzimuthAngle = 0
+    controls.maxAzimuthAngle = 0
+    controls.minPolarAngle = 0.5
+  }
+  container.addEventListener('pointerdown', onTouchDown, { capture: true })
 
   animate()
 }
@@ -216,6 +232,18 @@ watch(() => props.vesselColor, (newColor) => {
   })
 })
 
+/** Phones: a fixed distance that keeps the pot and its points as large as they can be. */
+function fitTouchCamera(centerZ) {
+  const half = TOUCH_VIEW_WIDTH / 2 / Math.tan((camera.fov * Math.PI) / 360)
+  const distance = half / Math.min(camera.aspect, 1)
+  controls.target.set(TOUCH_VIEW_CENTER, 0, centerZ)
+  camera.near = distance / 100
+  camera.far = distance * 100
+  camera.updateProjectionMatrix()
+  camera.position.set(TOUCH_VIEW_CENTER, -distance, centerZ)
+  controls.update()
+}
+
 // ─── Zoom to fit (vessel only) ──────────────────────────────────────────────
 function zoomToFit(selection, fitOffset = 1.2) {
   const box = new THREE.Box3()
@@ -229,6 +257,11 @@ function zoomToFit(selection, fitOffset = 1.2) {
 
   const size = box.getSize(new THREE.Vector3())
   const center = box.getCenter(new THREE.Vector3())
+
+  if (isTouch) {
+    fitTouchCamera(center.z)
+    return
+  }
 
   const maxSize = Math.max(size.x, size.y, size.z)
   const fitHeightDistance = maxSize / (2 * Math.atan((Math.PI * camera.fov) / 360))
@@ -304,6 +337,98 @@ function emitPointPositions() {
   emits('pointsUpdated', positions)
 }
 
+// ─── Dragging a point ───────────────────────────────────────────────────────
+
+function startPointDrag(sphere) {
+  isDragging = true
+  controls.enabled = false  // disable OrbitControls during drag
+  sphere.material = hoverPointMaterial.clone()
+}
+
+function keepOnProfile(sphere) {
+  // Constrain to XZ plane (pottery profile)
+  sphere.position.y = 0
+  // Clamp Z >= 0 (no points below ground)
+  sphere.position.z = Math.max(0, sphere.position.z)
+  // Clamp X >= offset (so actual profile radius stays >= 0)
+  sphere.position.x = Math.max(POINT_VISUAL_OFFSET, sphere.position.x)
+}
+
+function endPointDrag(sphere) {
+  isDragging = false
+  controls.enabled = true  // re-enable OrbitControls
+  sphere.material = defaultPointMaterial.clone()
+
+  // Emit updated positions and auto-recompute
+  emitPointPositions()
+  compute()
+}
+
+/**
+ * Touch: grab the point nearest to the finger, even when the finger misses it.
+ * This runs before OrbitControls and DragControls and keeps the touch from
+ * them, so the camera cannot move while a point is being dragged.
+ */
+function onTouchDown(event) {
+  if (event.pointerType !== 'touch') return
+  if (isDragging) {
+    event.stopPropagation()  // a second finger does nothing
+    return
+  }
+
+  const rect = renderer.domElement.getBoundingClientRect()
+  const toScreen = (v) => {
+    const p = v.clone().project(camera)
+    return [rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height]
+  }
+  let sphere = null
+  let nearest = TOUCH_REACH
+  for (const candidate of pointSpheres) {
+    const [x, y] = toScreen(candidate.position)
+    const gap = Math.hypot(event.clientX - x, event.clientY - y)
+    if (gap < nearest) {
+      nearest = gap
+      sphere = candidate
+    }
+  }
+  if (!sphere) return  // far from every point: tilt the view
+  event.stopPropagation()
+
+  // Follow the finger on the plane the points live in, keeping the first gap,
+  // so the point stays with the finger when the view is tilted too
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  const raycaster = new THREE.Raycaster()
+  const under = (e) => {
+    raycaster.setFromCamera(new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      1 - ((e.clientY - rect.top) / rect.height) * 2
+    ), camera)
+    return raycaster.ray.intersectPlane(plane, new THREE.Vector3())
+  }
+  const first = under(event)
+  if (!first) return
+  const grab = sphere.position.clone().sub(first)
+
+  const move = (e) => {
+    if (e.pointerId !== event.pointerId) return
+    const at = under(e)
+    if (!at) return
+    sphere.position.copy(at.add(grab))
+    keepOnProfile(sphere)
+  }
+  const end = (e) => {
+    if (e.pointerId !== event.pointerId) return
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', end)
+    window.removeEventListener('pointercancel', end)
+    endPointDrag(sphere)
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', end)
+  window.addEventListener('pointercancel', end)
+  startPointDrag(sphere)
+}
+
 // ─── DragControls setup ─────────────────────────────────────────────────────
 
 function rebuildDragControls() {
@@ -316,30 +441,9 @@ function rebuildDragControls() {
 
   dragControls = new DragControls(pointSpheres, camera, renderer.domElement)
 
-  dragControls.addEventListener('dragstart', (event) => {
-    isDragging = true
-    controls.enabled = false  // disable OrbitControls during drag
-    event.object.material = hoverPointMaterial.clone()
-  })
-
-  dragControls.addEventListener('drag', (event) => {
-    // Constrain to XZ plane (pottery profile)
-    event.object.position.y = 0
-    // Clamp Z >= 0 (no points below ground)
-    event.object.position.z = Math.max(0, event.object.position.z)
-    // Clamp X >= offset (so actual profile radius stays >= 0)
-    event.object.position.x = Math.max(POINT_VISUAL_OFFSET, event.object.position.x)
-  })
-
-  dragControls.addEventListener('dragend', (event) => {
-    isDragging = false
-    controls.enabled = true  // re-enable OrbitControls
-    event.object.material = defaultPointMaterial.clone()
-
-    // Emit updated positions and auto-recompute
-    emitPointPositions()
-    compute()
-  })
+  dragControls.addEventListener('dragstart', (event) => startPointDrag(event.object))
+  dragControls.addEventListener('drag', (event) => keepOnProfile(event.object))
+  dragControls.addEventListener('dragend', (event) => endPointDrag(event.object))
 
   dragControls.addEventListener('hoveron', (event) => {
     if (!isDragging) {
@@ -464,8 +568,10 @@ function onWindowResize() {
   if (!container) return
   const width = container.offsetWidth
   const height = container.offsetHeight
+  const turned = Math.abs(camera.aspect - width / height) > 0.25
   camera.aspect = width / height
   camera.updateProjectionMatrix()
+  if (isTouch && turned) fitTouchCamera(controls.target.z)  // phone turned sideways
   renderer.setSize(width, height)
 }
 
