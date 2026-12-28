@@ -9,7 +9,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "compute-rhino3d": "^0.13.0-beta",
     "pinia": "^2.1.7",
     "three": "^0.160.0",
     "vue": "^3.5.24"

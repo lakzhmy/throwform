@@ -8,9 +8,6 @@ import NumericStepper from './components/NumericStepper.vue'
 import Header from './components/Header.vue'
 import RibToolPreview from './components/RibToolPreview.vue'
 
-// Grasshopper definition file
-import def from './assets/Vessel_hops.gh'
-
 // ─── Parameters matching the Grasshopper definition ─────────────────────────
 // Each name must match EXACTLY what the GH definition expects
 
@@ -57,8 +54,7 @@ function togglePanel(panelId) {
   activePanel.value = activePanel.value === panelId ? null : panelId
 }
 
-// ─── Path, metadata, and refs ──────────────────────────────────────────────
-let path = def
+// ─── Metadata and refs ──────────────────────────────────────────────────────
 const metadataList = ref([])
 const viewerRef = ref(null)
 const ribToolDoc = shallowRef(null)
@@ -170,7 +166,6 @@ function downloadSTL() {
         <GeometryView
           ref="viewerRef"
           :data="computeData"
-          :path="path"
           :numPoints="numPointsValue"
           :vesselColor="selectedColor"
           @updateMetadata="receiveMetadata"

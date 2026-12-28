@@ -16,7 +16,7 @@ import { initRhino, computeVessel, download3dm } from '../scripts/vesselCompute.
 const loader = new Rhino3dmLoader()
 loader.setLibraryPath('https://cdn.jsdelivr.net/npm/rhino3dm@8.0.0-beta2/')
 
-const props = defineProps(['data', 'path', 'numPoints', 'vesselColor'])
+const props = defineProps(['data', 'numPoints', 'vesselColor'])
 const emits = defineEmits(['updateMetadata', 'ribToolReady', 'pointsUpdated'])
 
 // Auto-compute with debounce when any parameter changes
@@ -25,7 +25,7 @@ watch(() => props.data, () => {
   clearTimeout(computeDebounceTimer)
   computeDebounceTimer = setTimeout(() => {
     compute()
-  }, 800)
+  }, 100)
 }, { deep: true })
 
 // Three.js core objects
@@ -47,6 +47,7 @@ let pointSpheres = []
 let lastVesselDoc = null
 let lastRibToolDoc = null
 let solveCounter = 0
+let computeId = 0          // so a slow, older result never lands on top of a newer one
 
 // ─── Point config ────────────────────────────────────────────────────────────
 // Visual offset: spheres are displayed this far outside the actual profile radius
@@ -362,25 +363,16 @@ watch(() => props.numPoints, (newNum) => {
 
 // ─── Compute ────────────────────────────────────────────────────────────────
 
-async function compute() {
+function compute() {
+  const id = ++computeId
   console.log('Computing vessel...', props.data)
 
-  const { vesselDoc, ribToolDoc, profileCurveDoc, metadata } = await computeVessel(props.data, props.path)
+  const { vesselDoc, ribToolDoc, profileCurveDoc, metadata } = computeVessel(props.data)
   lastVesselDoc = vesselDoc
   lastRibToolDoc = ribToolDoc
 
   // Emit rib tool doc to parent (for the preview panel)
   emits('ribToolReady', ribToolDoc)
-
-  // Clear only vessel geometry (not point spheres)
-  while (vesselGroup.children.length > 0) {
-    vesselGroup.remove(vesselGroup.children[0])
-  }
-
-  // Clear profile curve
-  while (profileCurveGroup.children.length > 0) {
-    profileCurveGroup.remove(profileCurveGroup.children[0])
-  }
 
   // Emit metadata (volume outputs) to parent
   if (metadata && metadata.length > 0) {
@@ -390,6 +382,7 @@ async function compute() {
   // Parse and display vessel geometry
   const buffer = new Uint8Array(vesselDoc.toByteArray()).buffer
   loader.parse(buffer, function (object) {
+    if (id !== computeId) return
     const speckleTexture = createSpeckleTexture(props.vesselColor || '#C1603C')
     const material = new THREE.MeshStandardMaterial({
       map: speckleTexture,
@@ -405,6 +398,8 @@ async function compute() {
       }
     })
 
+    // Swap old for new in one go, so the pot never blinks
+    vesselGroup.clear()
     vesselGroup.add(object)
 
     // Zoom to fit after first compute
@@ -420,6 +415,7 @@ async function compute() {
   // Offset by the same POINT_VISUAL_OFFSET so the curve passes through the spheres
   const curveBuffer = new Uint8Array(profileCurveDoc.toByteArray()).buffer
   loader.parse(curveBuffer, function (curveObject) {
+    if (id !== computeId) return
     const curveMaterial = new THREE.MeshBasicMaterial({
       color: 0xFFFBF0,
       wireframe: false,
@@ -435,6 +431,7 @@ async function compute() {
     // Shift curve outward to align with the visually-offset point spheres
     curveObject.position.x += POINT_VISUAL_OFFSET
 
+    profileCurveGroup.clear()
     profileCurveGroup.add(curveObject)
   })
 }
@@ -485,8 +482,8 @@ function downloadRibTool3dm() {
 function downloadSTL() {
   // Export vessel group only (no point spheres)
   const exporter = new STLExporter()
-  const stlString = exporter.parse(vesselGroup)
-  const blob = new Blob([stlString], { type: 'text/plain' })
+  const binaryStl = exporter.parse(vesselGroup, { binary: true })
+  const blob = new Blob([binaryStl], { type: 'application/octet-stream' })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
   link.download = 'ThrowForm_Vessel.stl'
