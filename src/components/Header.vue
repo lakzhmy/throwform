@@ -54,4 +54,11 @@ defineProps(['title'])
   text-transform: uppercase;
   white-space: nowrap;
 }
+
+/* Phones: no room for the tagline */
+@media (max-width: 480px) {
+  .brand-tagline {
+    display: none;
+  }
+}
 </style>

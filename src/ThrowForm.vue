@@ -671,4 +671,53 @@ body { margin: 0; }
   background: #724537;
   color: #FFFBF0;
 }
+
+/* ─── Phones and narrow frames ───────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .viewer-wrapper {
+    padding: 0 12px 12px;
+  }
+
+  .glass-nav {
+    bottom: 28px;
+    gap: 2px;
+    max-width: calc(100% - 40px);
+  }
+
+  .glass-nav-item {
+    padding: 10px clamp(8px, 4vw, 22px);
+  }
+
+  .glass-panel {
+    bottom: 96px;
+    box-sizing: border-box;
+    max-width: calc(100% - 32px);
+  }
+
+  .tool-panel {
+    padding: 16px;
+  }
+
+  .tool-layout {
+    gap: 12px;
+  }
+
+  .tool-preview-side :deep(.rib-preview) {
+    min-width: 0;
+    width: clamp(90px, 32vw, 150px);
+  }
+
+  .tool-controls-side {
+    min-width: 0;
+  }
+
+  .rib-download-btn {
+    padding: 8px 10px;
+    white-space: normal;
+  }
+
+  .export-section {
+    flex-wrap: wrap;
+  }
+}
 </style>

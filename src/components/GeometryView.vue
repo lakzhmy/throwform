@@ -123,6 +123,9 @@ function init() {
   controls.enableDamping = true
   controls.dampingFactor = 0.08
 
+  // Inside a frame on another page, let the wheel scroll that page instead of zooming
+  controls.enableZoom = window.self === window.top
+
   animate()
 }
 
@@ -359,6 +362,13 @@ watch(() => props.numPoints, (newNum) => {
     syncPointSpheres(Number(newNum))
     emitPointPositions()
   }
+})
+
+// Height slider: stretch the points up or down, keeping the shape they make
+watch(() => props.data?.Height, (height, oldHeight) => {
+  if (!height || !oldHeight || height === oldHeight) return
+  for (const sphere of pointSpheres) sphere.position.z *= height / oldHeight
+  emitPointPositions()
 })
 
 // ─── Compute ────────────────────────────────────────────────────────────────
